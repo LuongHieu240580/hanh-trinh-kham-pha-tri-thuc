@@ -1861,6 +1861,26 @@
     }
 
     // --- KHU VỰC 6 (AI ĐÁNH GIÁ BÀI VIẾT) ---
+    const AI_WORKER_URL = "https://api-ngu-van-10.hieu240580.workers.dev";
+
+    async function callGeminiGrader({ topic, prompt, text, images }) {
+      const res = await fetch(AI_WORKER_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          topic: topicName(topic),
+          prompt,
+          text,
+          images: (images || []).map(x => typeof x === "string" ? x : x.dataUrl)
+        })
+      });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        throw new Error(errBody.error || `Lỗi kết nối AI (${res.status})`);
+      }
+      return await res.json();
+    }
+
     let isSubmittingGrade = false;
     async function runAIEvaluation() {
       if (isSubmittingGrade) return;
@@ -1874,25 +1894,21 @@
 
       isSubmittingGrade = true;
       const btn = document.querySelector('#zone6 button[onclick="runAIEvaluation()"]');
-      if (btn) { btn.disabled = true; btn.innerText = "Đang gửi bài..."; }
+      if (btn) { btn.disabled = true; btn.innerText = "AI đang đọc ảnh & chấm bài..."; }
+      document.getElementById("gradeResult").innerHTML = `<div class="alert">⏳ Gemini AI đang đọc bài làm${gradeImages.length ? ` (${gradeImages.length} ảnh viết tay)` : ""} và chấm điểm theo thang 10...</div>`;
 
       try {
-        const words = text ? text.split(/\s+/).length : 0;
-        const hasText = text.length >= 20;
-        // Không gán cứng 7.5 cho bài nộp bằng ảnh
-        const score = hasText
-          ? Math.min(9.5, Math.max(5.5, Number((5.5 + words / 60).toFixed(1))))
-          : null;
-
-        const feedback = hasText
-          ? `Điểm tham khảo (ước lượng theo độ dài): ${score}/10. Bài có ${words} từ${gradeImages.length ? `, kèm ${gradeImages.length} ảnh` : ""}. Giáo viên sẽ kiểm tra nội dung chi tiết và xác nhận điểm chính thức.`
-          : `Đã tiếp nhận ${gradeImages.length} ảnh chụp bài viết. Do bài nộp dạng ảnh nên hệ thống không tự chấm điểm ảo — vui lòng chờ giáo viên xem ảnh và chấm điểm chính thức.`;
+        const aiData = await callGeminiGrader({ topic, prompt, text, images: gradeImages });
+        const score = typeof aiData.score === "number" ? aiData.score : null;
+        const transcript = aiData.transcript || "";
+        const feedback = aiData.feedback || "Đã hoàn tất phân tích bài viết.";
 
         document.getElementById("gradeResult").innerHTML = `
           <div class="stage-card">
-            <h3>Kết quả tiếp nhận bài viết</h3>
-            <p><strong>Điểm AI:</strong> <span class="tag" style="font-size:14px;">${score !== null ? score + " / 10 (Tham khảo)" : "Chờ GV chấm ảnh"}</span></p>
-            <p><strong>Nhận xét:</strong> ${escapeHtmlSafe(feedback)}</p>
+            <h3>Kết quả chấm điểm từ Gemini AI</h3>
+            <p><strong>Điểm AI:</strong> <span class="tag" style="font-size:14px;">${score !== null ? score + " / 10" : "Chưa xác định"}</span></p>
+            ${transcript ? `<p><strong>Nội dung AI đọc được từ ảnh:</strong><br/><em>${escapeHtmlSafe(transcript)}</em></p>` : ""}
+            <p><strong>Nhận xét chi tiết:</strong> ${escapeHtmlSafe(feedback)}</p>
           </div>`;
 
         await submitStudentWork({
@@ -1900,11 +1916,25 @@
           areaLabel: "6. AI đánh giá bài viết",
           topic,
           prompt,
-          content: text,
+          content: text || (transcript ? `[AI đọc từ ảnh] ${transcript}` : ""),
           images: gradeImages,
           aiScore: score,
           aiFeedback: feedback,
-          teacherNote: hasText ? "Chờ giáo viên xác nhận" : "Chờ GV chấm ảnh"
+          teacherNote: "Chờ giáo viên xác nhận"
+        });
+      } catch (err) {
+        console.error("Lỗi chấm AI KV6:", err);
+        document.getElementById("gradeResult").innerHTML = `<div class="alert alert-warn"><strong>Không gọi được Gemini AI:</strong> ${escapeHtmlSafe(err.message)}. Bài viết vẫn sẽ được lưu để giáo viên xem trực tiếp.</div>`;
+        await submitStudentWork({
+          area: "KV6_AI_CHAM",
+          areaLabel: "6. AI đánh giá bài viết",
+          topic,
+          prompt,
+          content: text,
+          images: gradeImages,
+          aiScore: null,
+          aiFeedback: "Lỗi gọi AI: " + err.message,
+          teacherNote: "Chờ GV chấm (AI lỗi)"
         });
       } finally {
         isSubmittingGrade = false;
@@ -2120,25 +2150,21 @@
 
       submittingMockMap[safeId] = true;
       const btn = document.querySelector(`button[onclick*="gradeAndSubmitMockExam('${safeId}'"]`);
-      if (btn) { btn.disabled = true; btn.innerText = "Đang nộp bài..."; }
+      if (btn) { btn.disabled = true; btn.innerText = "AI đang đọc ảnh & chấm..."; }
+      document.getElementById("mock-result-" + safeId).innerHTML = `<div class="alert">⏳ Gemini AI đang đọc bài thi thử${imgs.length ? ` (${imgs.length} ảnh viết tay)` : ""} và chấm điểm...</div>`;
 
       try {
-        const words = text ? text.split(/\s+/).length : 0;
-        const hasText = text.length >= 20;
-        // Không gán cứng 7.5 cho bài nộp bằng ảnh
-        const score = hasText
-          ? Math.min(9.5, Math.max(5.5, Number((5.5 + words / 65).toFixed(1))))
-          : null;
-
-        const feedback = hasText
-          ? `Đã hoàn thành bài thi thử (${words} từ${imgs.length ? `, kèm ${imgs.length} ảnh chụp` : ""}). Điểm ước lượng tham khảo: ${score}/10. Giáo viên sẽ chấm chi tiết và xác nhận điểm chính thức.`
-          : `Đã tiếp nhận ${imgs.length} ảnh chụp bài làm. Vì bài nộp bằng ảnh nên hệ thống không tự gán điểm — giáo viên sẽ xem ảnh và chấm điểm chính thức.`;
+        const aiData = await callGeminiGrader({ topic, prompt: title, text, images: imgs });
+        const score = typeof aiData.score === "number" ? aiData.score : null;
+        const transcript = aiData.transcript || "";
+        const feedback = aiData.feedback || "Đã chấm xong bài thi thử.";
 
         document.getElementById("mock-result-" + safeId).innerHTML = `
           <div class="alert alert-success">
-            <strong>${score !== null ? "Điểm tham khảo: " + score + "/10" : "Đã nộp bài thành công (Chờ GV chấm ảnh)"}</strong><br/>
+            <strong>Điểm Gemini AI: ${score !== null ? score + "/10" : "—"}</strong><br/>
+            ${transcript ? `<em>Nội dung AI đọc được: ${escapeHtmlSafe(transcript)}</em><br/>` : ""}
             ${escapeHtmlSafe(feedback)}<br/>
-            <em>Đã tự động gửi bài về Góc giáo viên để cô kiểm tra.</em>
+            <em>Đã tự động gửi bài về Góc giáo viên để cô kiểm tra và xác nhận điểm chính thức.</em>
           </div>`;
 
         await submitStudentWork({
@@ -2146,11 +2172,25 @@
           areaLabel: "8. Thi thử vào 10",
           topic,
           prompt: title,
-          content: text,
+          content: text || (transcript ? `[AI đọc từ ảnh] ${transcript}` : ""),
           images: imgs,
           aiScore: score,
           aiFeedback: feedback,
-          teacherNote: hasText ? "Chờ giáo viên xác nhận" : "Chờ GV chấm ảnh"
+          teacherNote: "Chờ giáo viên xác nhận"
+        });
+      } catch (err) {
+        console.error("Lỗi chấm AI KV8:", err);
+        document.getElementById("mock-result-" + safeId).innerHTML = `<div class="alert alert-warn"><strong>Không gọi được Gemini AI:</strong> ${escapeHtmlSafe(err.message)}. Bài làm đã được nộp để giáo viên chấm trực tiếp.</div>`;
+        await submitStudentWork({
+          area: "KV8_THI_THU",
+          areaLabel: "8. Thi thử vào 10",
+          topic,
+          prompt: title,
+          content: text,
+          images: imgs,
+          aiScore: null,
+          aiFeedback: "Lỗi gọi AI: " + err.message,
+          teacherNote: "Chờ GV chấm (AI lỗi)"
         });
       } finally {
         submittingMockMap[safeId] = false;
